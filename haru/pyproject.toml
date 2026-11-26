@@ -39,6 +39,7 @@ dev = ["pytest>=8"]
 [project.scripts]
 haru-server = "haru.server:main"
 haru-inference = "haru.run_inference:main"
+haru-lab = "haru.lab:main"
 
 [tool.setuptools.dynamic]
 version = { attr = "haru.__version__" }
@@ -47,7 +48,7 @@ version = { attr = "haru.__version__" }
 include = ["haru*"]
 
 [tool.setuptools.package-data]
-haru = ["assets/**/*", "static/**/*"]
+haru = ["assets/**/*", "static/**/*", "static_lab/**/*"]
 
 [tool.setuptools.exclude-package-data]
 haru = ["assets/voices/*"]

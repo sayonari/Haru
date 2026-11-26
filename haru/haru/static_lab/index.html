@@ -1,0 +1,774 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Haru Lab — 全二重音声対話の実時間計測</title>
+<style>
+:root {
+  color-scheme: light;
+  --bg: #f4f5f7; --surface: #ffffff; --border: #dcdfe4; --grid: #e9ebee;
+  --text: #191919; --text2: #666666;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s7: #6a4ce2;
+  --mute: #c9cdd3; --warn: #b3261e;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #111213; --surface: #191919; --border: #33363a; --grid: #26282b;
+    --text: #efefef; --text2: #9c9c9c;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s7: #9887ef;
+    --mute: #45484d; --warn: #f2b8b5;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+header { display: flex; align-items: baseline; gap: 16px; padding: 12px 20px; border-bottom: 1px solid var(--border); background: var(--surface); flex-wrap: wrap; }
+h1 { font-size: 17px; margin: 0; }
+#status { font-weight: 600; }
+#env { color: var(--text2); font-size: 12px; margin-left: auto; }
+main { display: grid; grid-template-columns: 330px minmax(0, 1fr); gap: 16px; padding: 16px 20px; align-items: start; }
+@media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; margin-bottom: 12px; }
+.card h2 { font-size: 13px; margin: 0 0 8px; }
+.card h2 small { font-weight: 400; color: var(--text2); margin-left: 6px; }
+label { display: block; font-size: 12px; color: var(--text2); margin-top: 8px; }
+label.inline { display: flex; gap: 6px; align-items: center; color: var(--text); }
+textarea, select, input[type=number], input[type=file] { width: 100%; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 5px 7px; }
+textarea { height: 150px; font-size: 12px; resize: vertical; }
+input[type=range] { width: 100%; }
+.row { display: flex; gap: 8px; align-items: center; }
+.row > * { flex: 1; }
+button { font: inherit; padding: 7px 12px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; }
+button.primary { background: var(--s1); border-color: var(--s1); color: #fff; font-weight: 600; }
+button:disabled { opacity: .45; cursor: default; }
+.val { color: var(--text); font-variant-numeric: tabular-nums; float: right; }
+.note { font-size: 12px; color: var(--text2); margin: 6px 0 0; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.tile { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 9px 12px; }
+.tile .k { font-size: 12px; color: var(--text2); }
+.tile .v { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.25; }
+.tile .v small { font-size: 12px; font-weight: 400; color: var(--text2); margin-left: 3px; }
+.tile .s { font-size: 11.5px; color: var(--text2); font-variant-numeric: tabular-nums; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--text2); margin-bottom: 4px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+.chart { position: relative; }
+canvas { display: block; width: 100%; }
+#tip { position: fixed; z-index: 10; pointer-events: none; display: none; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.18); max-width: 330px; font-variant-numeric: tabular-nums; }
+#tip b { font-weight: 600; }
+#tip table { border-collapse: collapse; }
+#tip td { padding: 0 8px 0 0; }
+#tip td:last-child { text-align: right; padding-right: 0; }
+#transcript { max-height: 150px; overflow: auto; font-size: 13px; }
+#transcript div { padding: 1px 0; }
+#transcript time { color: var(--text2); font-variant-numeric: tabular-nums; margin-right: 8px; font-size: 12px; }
+table.data { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+table.data th, table.data td { text-align: right; padding: 3px 6px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+table.data th { color: var(--text2); font-weight: 500; position: sticky; top: 0; background: var(--surface); }
+table.data td:first-child, table.data th:first-child { text-align: left; }
+.scroll { max-height: 240px; overflow: auto; }
+.err { color: var(--warn); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Haru Lab <span style="font-weight:400;color:var(--text2)">全二重音声対話の実時間計測</span></h1>
+  <span id="status">読み込み中…</span>
+  <span id="env"></span>
+</header>
+<main>
+<section>
+  <div class="card">
+    <h2>対話</h2>
+    <div class="row">
+      <button class="primary" id="start" disabled>開始</button>
+      <button id="stop" disabled>停止</button>
+    </div>
+    <label>入力
+      <select id="source">
+        <option value="mic">マイク</option>
+        <option value="file">音声ファイル（再現実験用）</option>
+      </select>
+    </label>
+    <div id="micOpts">
+      <label class="inline"><input type="checkbox" id="aec" checked> エコーキャンセルを使う（スピーカ使用時）</label>
+      <p class="note">有線のヘッドホンとマイクが最も遅延が小さくなります．</p>
+    </div>
+    <div id="fileOpts" hidden>
+      <label>ユーザ側として流す音声<input type="file" id="userFile" accept="audio/*"></label>
+      <label class="inline"><input type="checkbox" id="monitor" checked> この音声をスピーカにも流す</label>
+      <label class="inline"><input type="checkbox" id="autoStop" checked> 音声が終わって 6 秒後に停止する</label>
+    </div>
+  </div>
+  <div class="card">
+    <h2>人物設定と声</h2>
+    <label>言語<select id="lang"></select></label>
+    <label>人物カード（システムプロンプト）<textarea id="prompt"></textarea></label>
+    <label>声の参照音声（3 秒〜3 分，話者 1 人）<input type="file" id="refFile" accept="audio/*"></label>
+    <div class="row" style="margin-top:6px">
+      <button id="recRef">マイクで 8 秒録音</button><span id="refState" class="note" style="margin:0">未設定（声は指定なし）</span>
+    </div>
+    <p class="note">使う権利のある声だけを指定してください．</p>
+  </div>
+  <div class="card">
+    <h2>生成の設定<small>対話中も変更できます</small></h2>
+    <label>話し出しやすさ（EOP バイアス）<span class="val" id="v_eop_bias"></span><input type="range" id="eop_bias" min="-6" max="6" step="0.25" value="0"></label>
+    <label>温度<span class="val" id="v_temperature"></span><input type="range" id="temperature" min="0" max="1.5" step="0.05" value="0.7"></label>
+    <label>top-k<span class="val" id="v_top_k"></span><input type="range" id="top_k" min="1" max="100" step="1" value="25"></label>
+    <label>音声ガイダンス<span class="val" id="v_guidance_scale"></span><input type="range" id="guidance_scale" min="1" max="2" step="0.05" value="1.5"></label>
+    <div class="row">
+      <label class="inline"><input type="checkbox" id="speak_first"> モデルから話し始める</label>
+      <label>乱数の種<input type="number" id="seed" placeholder="指定なし"></label>
+    </div>
+    <label class="inline"><input type="checkbox" id="keep_warm" checked> フレームの合間もサーバの CPU を休ませない</label>
+    <p class="note">外すと，省電力設定の CPU ではクロックが下がり推論が遅くなります（比較用）．</p>
+  </div>
+  <div class="card">
+    <h2>再生と解析の設定</h2>
+    <label>再生の余裕（揺らぎ吸収）<span class="val" id="v_margin"></span><input type="range" id="margin" min="0" max="150" step="5" value="30"></label>
+    <label>再生バッファの上限<span class="val" id="v_maxbuf"></span><input type="range" id="maxbuf" min="150" max="800" step="10" value="350"></label>
+    <label class="inline"><input type="checkbox" id="shrink" checked> モデルが黙っている間に遅れを詰める</label>
+    <label>発話とみなす音量<span class="val" id="v_vad"></span><input type="range" id="vad" min="-65" max="-20" step="1" value="-45"></label>
+    <label>表示する長さ<select id="span"><option value="20">20 秒</option><option value="40" selected>40 秒</option><option value="80">80 秒</option><option value="0">全体</option></select></label>
+  </div>
+  <div class="card">
+    <h2>記録</h2>
+    <div class="row"><button id="dlJson" disabled>JSON で保存</button><button id="dlCsv" disabled>CSV で保存</button></div>
+    <p class="note" id="logNote"></p>
+  </div>
+</section>
+
+<section>
+  <div class="tiles" id="tiles"></div>
+
+  <div class="card">
+    <h2>音声と発話区間<small>横軸は対話の時刻．同じ列が「同時に聞こえるはず」のフレーム（133 ms）</small></h2>
+    <div class="legend"><span><i style="background:var(--s1)"></i>ユーザ</span><span><i style="background:var(--s2)"></i>モデル</span><span><i style="background:var(--mute)"></i>発話とみなす音量未満</span></div>
+    <div class="chart"><canvas id="cAudio" height="150"></canvas></div>
+  </div>
+  <div class="card">
+    <h2>テキストの流れと話し出しの判断</h2>
+    <div class="legend"><span><i style="background:var(--mute)"></i>PAD（黙る）</span><span><i style="background:var(--s4)"></i>EOP（次で話し出す）</span><span><i style="background:var(--s2)"></i>テキスト</span><span><i style="background:var(--s7)"></i>P(EOP)</span><span><i style="background:var(--s3)"></i>P(黙らない) = 1 − P(PAD)</span></div>
+    <div class="chart"><canvas id="cToken" height="150"></canvas></div>
+    <div id="transcript"></div>
+  </div>
+  <div class="card">
+    <h2>1 フレームの推論時間の内訳<small>133 ms を超えると実時間に間に合わない</small></h2>
+    <div class="legend"><span><i style="background:var(--s1)"></i>音声符号化</span><span><i style="background:var(--s2)"></i>言語モデル</span><span><i style="background:var(--s3)"></i>テキスト標本化</span><span><i style="background:var(--s4)"></i>音声ヘッド</span><span><i style="background:var(--s5)"></i>音声復号</span></div>
+    <div class="chart"><canvas id="cCompute" height="130"></canvas></div>
+  </div>
+  <div class="card">
+    <h2>入力から再生までの遅れの内訳<small>ユーザのフレーム k の末尾を取り込んでから，それを聞いたモデルのフレーム k+1 が鳴り始めるまで</small></h2>
+    <div class="legend"><span><i style="background:var(--s1)"></i>取込→送信</span><span><i style="background:var(--s2)"></i>通信（往復）</span><span><i style="background:var(--s3)"></i>サーバ待ち</span><span><i style="background:var(--s4)"></i>推論</span><span><i style="background:var(--s5)"></i>再生待ち</span></div>
+    <div class="chart"><canvas id="cLat" height="150"></canvas></div>
+    <p class="note" id="devNote"></p>
+  </div>
+  <div class="card">
+    <h2>モデルの話し出し<small>ユーザの発話が終わってからモデルの声が始まるまで</small></h2>
+    <div class="scroll"><table class="data" id="events"><thead><tr><th>時刻</th><th>種別</th><th>モデル内の間 [ms]</th><th>聞こえる間 [ms]</th><th>EOP から声まで [ms]</th><th>最初の言葉</th></tr></thead><tbody></tbody></table></div>
+    <p class="note">「応答」はユーザの発話のあと最初の話し出し，「自発（続き）」はその後ユーザが黙ったまま再び話し出したものです．「聞こえる間」は，モデル内の間に上の「入力から再生までの遅れ」を足した値です．負の値はユーザの発話中に話し始めたこと（相槌・割り込み）を表します．</p>
+  </div>
+  <div class="card">
+    <h2>フレームごとの数値<small>直近 40 フレーム</small></h2>
+    <div class="scroll"><table class="data" id="frames"><thead><tr><th>#</th><th>時刻</th><th>種別</th><th>文字</th><th>P(EOP)</th><th>P(PAD)</th><th>推論</th><th>待ち</th><th>通信</th><th>再生待ち</th><th>遅れ計</th></tr></thead><tbody></tbody></table></div>
+  </div>
+</section>
+</main>
+<div id="tip"></div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const SR = 24000, FS = 3200, FRAME_MS = 1000 * FS / SR, SUB = 16, HOP = FS / SUB, HOP_MS = 1000 * HOP / SR;
+const STAGES = ["enc", "lm", "txt", "head", "dec"];
+const STAGE_NAMES = {enc: "音声符号化", lm: "言語モデル", txt: "テキスト標本化", head: "音声ヘッド", dec: "音声復号"};
+const SEGS = ["cap", "net", "wait", "comp", "play"];
+const SEG_NAMES = {cap: "取込→送信", net: "通信（往復）", wait: "サーバ待ち", comp: "推論", play: "再生待ち"};
+const LIVE = ["eop_bias", "temperature", "top_k", "guidance_scale"];
+
+const WORKLETS = `
+class Capture extends AudioWorkletProcessor {
+  constructor() { super(); this.buf = new Float32Array(256); this.n = 0; this.on = false;
+    this.port.onmessage = e => { this.on = e.data.on; this.n = 0; }; }
+  process(inputs) {
+    if (!this.on) return true;
+    const ch = inputs[0] && inputs[0][0];
+    for (let i = 0; i < 128; i++) {
+      this.buf[this.n++] = ch ? ch[i] : 0;
+      if (this.n === 256) { const out = this.buf.slice(); this.port.postMessage({pcm: out, end: currentFrame + i + 1}, [out.buffer]); this.n = 0; }
+    }
+    return true;
+  }
+}
+class Playout extends AudioWorkletProcessor {
+  constructor() { super(); this.q = []; this.buffered = 0; this.silence = 0; this.margin = 720; this.max = 8400;
+    this.started = false; this.underrun = 0; this.dropped = 0; this.tick = 0; this.shrink = true; this.slack = []; this.trimmed = 0;
+    this.port.onmessage = e => { const d = e.data;
+      if (d.margin !== undefined) { this.margin = d.margin; this.max = d.max; this.shrink = d.shrink; this.slack = []; return; }
+      if (!this.q.length && this.silence <= 0) { this.silence = this.margin; this.slack = []; }
+      // Audio still queued when a frame arrives is slack. If the smallest slack of the last 3 s is
+      // above the margin, the excess is delay that buys nothing: cut it from a silent frame.
+      let pcm = d.pcm;
+      this.slack.push(this.buffered + this.silence); if (this.slack.length > 24) this.slack.shift();
+      if (this.shrink && this.slack.length === 24) {
+        const excess = Math.min(...this.slack) - this.margin - 120;
+        if (excess > 120) { let s = 0; for (let i = 0; i < pcm.length; i++) s += pcm[i] * pcm[i];
+          if (s / pcm.length < 1e-5) { const cut = Math.min(excess, pcm.length - 128); pcm = pcm.subarray(cut); this.trimmed += cut; this.slack = []; } }
+      }
+      this.q.push({id: d.id, pcm, pos: 0}); this.buffered += pcm.length;
+      while (this.buffered > this.max && this.q.length > 1) { const x = this.q.shift(); const rest = x.pcm.length - x.pos; this.buffered -= rest; this.dropped += rest; this.port.postMessage({id: x.id, start: -1}); }
+    }; }
+  process(_inputs, outputs) {
+    const out = outputs[0][0];
+    for (let i = 0; i < out.length; i++) {
+      if (this.silence > 0) { this.silence--; out[i] = 0; continue; }
+      const x = this.q[0];
+      if (!x) { out[i] = 0; if (this.started) this.underrun++; continue; }
+      if (x.pos === 0) { this.started = true; this.port.postMessage({id: x.id, start: currentFrame + i}); }
+      out[i] = x.pcm[x.pos++]; this.buffered--;
+      if (x.pos >= x.pcm.length) this.q.shift();
+    }
+    if (++this.tick % 8 === 0) this.port.postMessage({buffered: this.buffered + Math.max(0, this.silence), underrun: this.underrun, dropped: this.dropped, trimmed: this.trimmed});
+    return true;
+  }
+}
+registerProcessor("capture", Capture); registerProcessor("playout", Playout);`;
+
+// ---------------------------------------------------------------- state
+let info = {}, config = null, referenceId = "", run = null, lastRun = null, hover = null, dirty = true;
+
+function newRun() {
+  return {
+    frames: [],          // model frames (index i); frame i>=1 answers user frame i-1
+    userEnv: [], modelEnv: [],   // dB per 8.3 ms hop
+    capEnd: [], sendAt: [],      // per user frame: audio-clock time of its last sample / of sending it
+    events: [], pings: [], configLog: [],
+    sent: 0, acc: new Float32Array(HOP), accN: 0,
+    clockOffset: -Infinity, clockSamples: [],
+    playout: {buffered: 0, underrun: 0, dropped: 0, trimmed: 0},
+    startedAt: new Date().toISOString(), ready: null, transcript: [], lastTextFrame: -99,
+    vadState: {user: {on: false, last: -1e9, start: 0, answered: true}, model: {on: false, last: -1e9, start: 0, lastEop: -1}},
+  };
+}
+
+// ---------------------------------------------------------------- setup page
+function setStatus(text, error) { $("status").textContent = text; $("status").className = error ? "err" : ""; }
+
+function renderCard(card, t) {
+  const lines = [t.lead];
+  for (const key of ["persona", "name", "gender", "backchannel", "other_name", "relationship", "situation"]) {
+    let v = String(card[key] || "").trim();
+    if (key === "gender" || key === "backchannel") v = t[key][v] || "";
+    if (v) lines.push(t.headers[key], v);
+  }
+  return lines.join("\n");
+}
+
+function fillPrompt() {
+  const code = $("lang").value, presets = config.card_presets[code];
+  if (presets && presets.length) $("prompt").value = renderCard(presets[0].card, config.card_templates[code]);
+}
+
+function showSliders() {
+  const f = (id, unit, digits) => $("v_" + id).textContent = Number($(id).value).toFixed(digits) + unit;
+  f("eop_bias", "", 2); f("temperature", "", 2); f("top_k", "", 0); f("guidance_scale", "", 2);
+  f("margin", " ms", 0); f("maxbuf", " ms", 0); f("vad", " dB", 0);
+}
+
+async function init() {
+  showSliders();
+  for (const id of ["eop_bias", "temperature", "top_k", "guidance_scale", "margin", "maxbuf", "vad"]) {
+    $(id).addEventListener("input", () => { showSliders(); dirty = true; });
+  }
+  for (const id of LIVE) $(id).addEventListener("change", sendLive);
+  for (const id of ["margin", "maxbuf", "shrink"]) $(id).addEventListener("change", sendPlayout);
+  $("keep_warm").addEventListener("change", sendLive);
+  $("vad").addEventListener("change", () => { const r = run || lastRun; if (r) { recomputeEvents(r); renderEvents(r); } });
+  $("span").addEventListener("change", () => dirty = true);
+  $("source").addEventListener("change", () => { const file = $("source").value === "file"; $("fileOpts").hidden = !file; $("micOpts").hidden = file; });
+  $("lang").addEventListener("change", fillPrompt);
+  $("refFile").addEventListener("change", uploadReferenceFile);
+  $("recRef").addEventListener("click", recordReference);
+  $("start").addEventListener("click", () => start().catch(fail));
+  $("stop").addEventListener("click", () => stop("停止しました"));
+  $("dlJson").addEventListener("click", () => download("json"));
+  $("dlCsv").addEventListener("click", () => download("csv"));
+  config = await (await fetch("/api/config")).json();
+  for (const l of config.languages) $("lang").add(new Option(l.label, l.code));
+  $("lang").value = "ja"; fillPrompt();
+  renderTiles(null);
+  await pollReady();
+}
+
+async function pollReady() {
+  for (;;) {
+    info = await (await fetch("/api/lab/info")).json();
+    $("env").textContent = [info.gpu || info.device, info.dtype, "codec: " + info.codec_backend, "torch " + info.torch, info.model].filter(Boolean).join(" · ");
+    $("logNote").textContent = info.logging ? "サーバ側にも対話ごとに音声（左ユーザ・右モデル）とフレーム記録を保存します．" : "サーバ側の保存は無効です（--lab-log-dir で有効）．";
+    $("keep_warm").checked = info.keep_warm !== false;
+    if (info.ready) { setStatus("準備完了"); $("start").disabled = false; return; }
+    setStatus("モデルを読み込み中…");
+    await new Promise(r => setTimeout(r, 1500));
+  }
+}
+
+function fail(error) { console.error(error); stop(); setStatus("エラー：" + (error.message || error), true); }
+
+async function uploadReference(body, label) {
+  $("refState").textContent = "送信中…";
+  const res = await fetch("/api/reference_audio", {method: "POST", body});
+  const data = await res.json();
+  if (!res.ok) { referenceId = ""; $("refState").textContent = "失敗：" + (data.error || res.status); return; }
+  referenceId = data.id; $("refState").textContent = `${label}（${data.seconds} 秒）`;
+}
+async function uploadReferenceFile() { const f = $("refFile").files[0]; if (f) await uploadReference(await f.arrayBuffer(), f.name); }
+
+function wavBytes(pcm) {
+  const b = new DataView(new ArrayBuffer(44 + pcm.length * 2)), w = (o, s) => [...s].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0)));
+  w(0, "RIFF"); b.setUint32(4, 36 + pcm.length * 2, true); w(8, "WAVEfmt "); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true);
+  b.setUint32(24, SR, true); b.setUint32(28, SR * 2, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true); w(36, "data"); b.setUint32(40, pcm.length * 2, true);
+  for (let i = 0; i < pcm.length; i++) b.setInt16(44 + 2 * i, Math.max(-1, Math.min(1, pcm[i])) * 32767, true);
+  return b.buffer;
+}
+
+async function recordReference() {
+  $("recRef").disabled = true;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1}});
+    const ctx = new AudioContext({sampleRate: SR});
+    await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLETS], {type: "text/javascript"})));
+    const node = new AudioWorkletNode(ctx, "capture"), chunks = [];
+    node.port.onmessage = e => chunks.push(e.data.pcm);
+    ctx.createMediaStreamSource(stream).connect(node);
+    node.port.postMessage({on: true});
+    for (let s = 8; s > 0; s--) { $("refState").textContent = `録音中… あと ${s} 秒`; await new Promise(r => setTimeout(r, 1000)); }
+    stream.getTracks().forEach(t => t.stop()); await ctx.close();
+    const pcm = new Float32Array(chunks.length * 256); chunks.forEach((c, i) => pcm.set(c, i * 256));
+    await uploadReference(wavBytes(pcm), "録音した声");
+  } catch (e) { $("refState").textContent = "録音できません：" + e.message; }
+  $("recRef").disabled = false;
+}
+
+// ---------------------------------------------------------------- conversation
+let ctx, ws, capNode, playNode, micStream, fileNode, timers = [];
+
+function liveValues() { const o = {}; for (const id of LIVE) o[id] = Number($(id).value); return o; }
+function sendLive() { if (ws && ws.readyState === 1) ws.send(JSON.stringify({type: "config", ...liveValues(), keep_warm: $("keep_warm").checked})); }
+function sendPlayout() { if (playNode) playNode.port.postMessage({margin: Math.round($("margin").value * SR / 1000), max: Math.round($("maxbuf").value * SR / 1000), shrink: $("shrink").checked}); }
+const audioClock = perf => perf / 1000 + run.clockOffset;   // audio-context time at which the graph runs at wall time `perf`
+
+function sampleClock() {
+  if (!run || !ctx) return;
+  const now = performance.now(), s = run.clockSamples;
+  s.push([now, ctx.currentTime - now / 1000]);
+  while (s.length && s[0][0] < now - 3000) s.shift();
+  run.clockOffset = Math.max(...s.map(x => x[1]));   // currentTime moves in steps: the freshest reading is the largest
+}
+
+async function start() {
+  $("start").disabled = true; setStatus("準備中…");
+  const useFile = $("source").value === "file";
+  if (useFile && !$("userFile").files[0]) { $("start").disabled = false; return setStatus("ユーザ側の音声ファイルを選んでください", true); }
+  const body = {system_prompt: $("prompt").value, reference_audio_id: referenceId, speak_first: $("speak_first").checked, keep_warm: $("keep_warm").checked, ...liveValues()};
+  if ($("seed").value !== "") body.seed = parseInt($("seed").value, 10);
+  const res = await fetch("/api/lab/session", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const created = await res.json();
+  if (!res.ok) throw new Error(created.error || res.status);
+
+  ctx = new AudioContext({sampleRate: SR, latencyHint: "interactive"});
+  await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLETS], {type: "text/javascript"})));
+  capNode = new AudioWorkletNode(ctx, "capture", {numberOfOutputs: 0});
+  playNode = new AudioWorkletNode(ctx, "playout", {numberOfInputs: 0, outputChannelCount: [1]});
+  playNode.connect(ctx.destination);
+  let fileSeconds = 0, inputLatency = null;
+  if (useFile) {
+    const buffer = await ctx.decodeAudioData(await $("userFile").files[0].arrayBuffer());
+    fileNode = new AudioBufferSourceNode(ctx, {buffer}); fileSeconds = buffer.duration;
+    const mono = new GainNode(ctx, {channelCount: 1, channelCountMode: "explicit"});
+    fileNode.connect(mono); mono.connect(capNode);
+    if ($("monitor").checked) mono.connect(ctx.destination);
+  } else {
+    const aec = $("aec").checked;
+    micStream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: aec, noiseSuppression: aec, autoGainControl: false, channelCount: 1}});
+    inputLatency = micStream.getAudioTracks()[0].getSettings().latency ?? null;
+    ctx.createMediaStreamSource(micStream).connect(capNode);
+  }
+  sendPlayout();
+
+  run = newRun(); lastRun = run;
+  run.settings = {...body, source: useFile ? "file:" + $("userFile").files[0].name : "mic", aec: !useFile && $("aec").checked};
+  run.device = {inputLatency, baseLatency: ctx.baseLatency, outputLatency: ctx.outputLatency, sampleRate: ctx.sampleRate, userAgent: navigator.userAgent};
+  run.env = info;
+  $("transcript").innerHTML = ""; renderEvents(run);
+  capNode.port.onmessage = onCapture; playNode.port.onmessage = onPlayout;
+  timers.push(setInterval(sampleClock, 100), setInterval(() => ws.readyState === 1 && ws.send(JSON.stringify({type: "ping", t: performance.now()})), 2000));
+  sampleClock();
+
+  ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/lab/chat?session_id=${created.id}`);
+  ws.binaryType = "arraybuffer";
+  ws.onmessage = e => {
+    if (typeof e.data !== "string") return onFrame(e.data, performance.now());
+    const m = JSON.parse(e.data);
+    if (m.type === "ready") {
+      run.ready = m; setStatus(`対話中（プロンプト ${m.prompt_positions} 位置を ${m.prompt_seconds.toFixed(2)} 秒で処理）`);
+      capNode.port.postMessage({on: true});
+      if (fileNode) { fileNode.start(); if ($("autoStop").checked) timers.push(setTimeout(() => stop("音声ファイルが終わったので停止しました"), 1000 * (fileSeconds + 6))); }
+      $("stop").disabled = false;
+    } else if (m.type === "pong") { run.pings.push({at: m.t, rtt: performance.now() - m.t}); }
+    else if (m.type === "config") { run.configLog.push(m); }
+    else if (m.type === "waiting") setStatus("ほかの対話が終わるのを待っています…");
+    else if (m.type === "error") fail(new Error(m.message));
+  };
+  ws.onclose = () => { if (run) stop("接続が閉じました"); };
+  ws.onerror = () => fail(new Error("サーバに接続できません"));
+  setStatus("プロンプトを処理中…");
+}
+
+function stop(message) {
+  timers.forEach(t => { clearInterval(t); clearTimeout(t); }); timers = [];
+  if (ws) { ws.onclose = null; try { ws.close(); } catch (e) {} ws = null; }
+  if (micStream) { micStream.getTracks().forEach(t => t.stop()); micStream = null; }
+  if (fileNode) { try { fileNode.stop(); } catch (e) {} fileNode = null; }
+  if (ctx) { ctx.close(); ctx = null; }
+  capNode = playNode = null;
+  if (run) { run.endedAt = new Date().toISOString(); run = null; }
+  $("start").disabled = !info.ready; $("stop").disabled = true;
+  const has = lastRun && lastRun.frames.length > 0; $("dlJson").disabled = $("dlCsv").disabled = !has;
+  if (message) setStatus(message);
+  dirty = true;
+}
+
+const dB = meanSquare => 10 * Math.log10(meanSquare + 1e-10);
+
+function pushEnvelope(r, env, pcm, isFloat) {   // model audio arrives in whole frames
+  for (let h = 0; h < pcm.length / HOP; h++) {
+    let s = 0;
+    for (let i = h * HOP; i < (h + 1) * HOP; i++) { const v = isFloat ? pcm[i] : pcm[i] / 32768; s += v * v; }
+    env.push(dB(s / HOP));
+  }
+}
+
+function onCapture(e) {
+  const r = run; if (!r || !ws || ws.readyState !== 1) return;
+  const pcm = e.data.pcm, out = new Int16Array(pcm.length);
+  for (let i = 0; i < pcm.length; i++) {
+    const v = Math.max(-1, Math.min(1, pcm[i])); out[i] = v * 32767;
+    r.acc[r.accN++] = v;
+    if (r.accN === HOP) { let s = 0; for (let j = 0; j < HOP; j++) s += r.acc[j] * r.acc[j]; r.userEnv.push(dB(s / HOP)); r.accN = 0; }
+  }
+  ws.send(out.buffer);
+  const before = r.sent; r.sent += pcm.length;
+  const now = performance.now();
+  for (let k = Math.floor(before / FS); (k + 1) * FS <= r.sent; k++) {
+    r.capEnd[k] = (e.data.end - (r.sent - (k + 1) * FS)) / SR;
+    r.sendAt[k] = audioClock(now);
+  }
+  dirty = true;
+}
+
+function onFrame(data, now) {
+  const r = run; if (!r) return;
+  const view = new DataView(data), n = view.getUint32(0, true);
+  const f = JSON.parse(new TextDecoder().decode(new Uint8Array(data, 4, n)));
+  const pcm16 = new Int16Array(data.slice(4 + n)), pcm = new Float32Array(pcm16.length);
+  for (let i = 0; i < pcm.length; i++) pcm[i] = pcm16[i] / 32768;
+  pushEnvelope(r, r.modelEnv, pcm, true);
+  f.recvAt = audioClock(now); f.playAt = null; f.lat = null;
+  r.frames[f.i] = f;
+  if (f.text) {
+    if (f.i - r.lastTextFrame > 8 || !r.transcript.length) { r.transcript.push({frame: f.i, text: ""}); const d = document.createElement("div"); d.innerHTML = `<time>${clock(f.i)}</time><span></span>`; $("transcript").append(d); }
+    r.transcript.at(-1).text += f.text; $("transcript").lastChild.lastChild.textContent = r.transcript.at(-1).text; $("transcript").scrollTop = 1e9;
+    r.lastTextFrame = f.i;
+  }
+  playNode.port.postMessage({id: f.i, pcm}, [pcm.buffer]);
+  detectEvents(r, f.i);
+  dirty = true;
+}
+
+function onPlayout(e) {
+  const r = run; if (!r) return;
+  const d = e.data;
+  if (d.buffered !== undefined) { r.playout = d; return; }
+  const f = r.frames[d.id]; if (!f) return;
+  if (d.start < 0) { f.dropped = true; return; }
+  f.playAt = d.start / SR;
+  const k = f.i - 1;
+  if (k >= 0 && r.capEnd[k] !== undefined) {
+    const total = 1000 * (f.playAt - r.capEnd[k]), cap = 1000 * (r.sendAt[k] - r.capEnd[k]);
+    const round = 1000 * (f.recvAt - r.sendAt[k]);
+    f.lat = {cap, net: round - f.wait_ms - f.total_ms, wait: f.wait_ms, comp: f.total_ms, play: 1000 * (f.playAt - f.recvAt), total};
+  }
+  dirty = true;
+}
+
+// ---------------------------------------------------------------- speech onsets
+// Voice activity on the 8.3 ms envelopes, with a 250 ms hangover. An onset of the model after
+// at least 400 ms of its own silence is an event; its gap is measured from the user's last speech.
+const HANG = 30, MIN_SILENCE = 48;
+
+function detectEvents(r, frameIndex) {
+  const thr = Number($("vad").value), st = r.vadState;
+  const from = frameIndex * SUB, to = Math.min((frameIndex + 1) * SUB, r.modelEnv.length);
+  const f = r.frames[frameIndex];
+  if (f && f.kind === "eop") st.model.lastEop = frameIndex;
+  for (let h = from; h < to; h++) {
+    if (h < r.userEnv.length && r.userEnv[h] > thr) { if (h - st.user.last > HANG) st.user.start = h; st.user.last = h; st.user.answered = false; }
+    if (r.modelEnv[h] > thr) {
+      if (h - st.model.last > MIN_SILENCE) {
+        const sinceUser = h - st.user.last;   // hops since the user's last voiced hop (as aligned streams)
+        const overlap = sinceUser <= 2;
+        r.events.push({
+          hop: h, frame: frameIndex, kind: overlap ? "overlap" : st.user.answered ? "continue" : "response",
+          gap: overlap ? -HOP_MS * (h - st.user.start) : HOP_MS * (sinceUser - 1),
+          hadUser: st.user.last > -1e8,
+          eopToVoice: st.model.lastEop >= 0 && frameIndex - st.model.lastEop < 12 ? HOP_MS * (h - (st.model.lastEop + 1) * SUB) : null,
+        });
+        st.user.answered = true;
+        renderEvents(r);
+      }
+      st.model.last = h;
+    }
+  }
+}
+
+function recomputeEvents(r) {
+  r.events = []; r.vadState = newRun().vadState;
+  for (let i = 0; i < r.frames.length; i++) detectEvents(r, i);
+}
+
+function eventText(r, ev) {
+  let s = "";
+  for (let i = Math.max(0, ev.frame - 3); i < Math.min(r.frames.length, ev.frame + 14) && s.length < 16; i++) if (r.frames[i] && r.frames[i].text) s += r.frames[i].text;
+  return s;
+}
+function latencyNear(r, frame) {
+  for (let i = frame; i >= Math.max(1, frame - 8); i--) if (r.frames[i] && r.frames[i].lat) return r.frames[i].lat.total;
+  return null;
+}
+function renderEvents(r) {
+  const body = $("events").tBodies[0]; body.innerHTML = "";
+  for (let ev of r.events.slice(-30).reverse()) {
+    const lat = latencyNear(r, ev.frame), tr = body.insertRow();
+    const kind = !ev.hadUser || ev.kind === "continue" ? "自発（続き）" : ev.kind === "overlap" ? "発話中に開始" : "応答";
+    if (ev.kind === "continue") ev = {...ev, hadUser: false};
+    const cells = [clockHop(ev.hop), kind, ev.hadUser ? ev.gap.toFixed(0) : "–", ev.hadUser && lat !== null ? (ev.gap + lat).toFixed(0) : "–", ev.eopToVoice === null ? "–" : ev.eopToVoice.toFixed(0), eventText(r, ev)];
+    cells.forEach(c => tr.insertCell().textContent = c);
+  }
+}
+
+// ---------------------------------------------------------------- numbers
+const clock = i => { const s = i * FRAME_MS / 1000; return `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`; };
+const clockHop = h => clock(h / SUB);
+function pct(values, p) { if (!values.length) return null; const s = [...values].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; }
+const fmt = (v, d = 0) => v === null || v === undefined || Number.isNaN(v) ? "–" : v.toFixed(d);
+
+function renderTiles(r) {
+  const fr = r ? r.frames.filter(f => f && f.i > 0) : [];
+  const comp = fr.map(f => f.total_ms), lat = fr.filter(f => f.lat).map(f => f.lat.total), net = fr.filter(f => f.lat).map(f => f.lat.net);
+  const gaps = r ? r.events.filter(e => e.hadUser && e.kind === "response").map(e => e.gap + (latencyNear(r, e.frame) || 0)) : [];
+  const last = fr.at(-1), rtt = r && r.pings.length ? r.pings.at(-1).rtt : null;
+  const over = comp.filter(v => v > FRAME_MS).length;
+  const tiles = [
+    ["経過", r ? clock(r.frames.length) : "–", "", `${fr.length} フレーム`],
+    ["推論時間（中央値）", fmt(pct(comp, .5), 1), "ms", `95% ${fmt(pct(comp, .95), 1)} · 最大 ${fmt(comp.length ? Math.max(...comp) : null, 1)} · 超過 ${over} 回`],
+    ["実時間比", fmt(pct(comp, .5) === null ? null : pct(comp, .5) / FRAME_MS, 3), "", "推論時間 ÷ 133.3 ms（1 未満なら間に合う）"],
+    ["入力から再生までの遅れ", fmt(pct(lat, .5)), "ms", `95% ${fmt(pct(lat, .95))} · 最小 ${fmt(lat.length ? Math.min(...lat) : null)}`],
+    ["通信（往復）", fmt(pct(net, .5), 1), "ms", `ping ${fmt(rtt, 1)} ms`],
+    ["再生バッファ", fmt(r ? 1000 * r.playout.buffered / SR : null), "ms", r ? `音切れ ${fmt(1000 * r.playout.underrun / SR)} ms · 破棄 ${fmt(1000 * r.playout.dropped / SR)} ms · 詰めた ${fmt(1000 * (r.playout.trimmed || 0) / SR)} ms` : ""],
+    ["応答までの間（聞こえる値）", fmt(pct(gaps, .5)), "ms", `${gaps.length} 回の中央値 · 最小 ${fmt(gaps.length ? Math.min(...gaps) : null)}`],
+    ["文脈の長さ", last ? String(last.positions) : "–", "位置", last && last.gpu_mb ? `GPU メモリ ${(last.gpu_mb / 1024).toFixed(2)} GB` : ""],
+  ];
+  $("tiles").innerHTML = tiles.map(([k, v, u, s]) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}<small>${u}</small></div><div class="s">${s}</div></div>`).join("");
+}
+
+function renderFrameTable(r) {
+  const body = $("frames").tBodies[0]; body.innerHTML = "";
+  if (!r) return;
+  for (const f of r.frames.slice(-40).reverse()) {
+    if (!f) continue;
+    const tr = body.insertRow(), l = f.lat;
+    [f.i, clock(f.i), f.kind, f.text, f.p_eop.toFixed(3), f.p_pad.toFixed(3), fmt(f.total_ms, 1), fmt(f.wait_ms, 1), l ? fmt(l.net, 1) : "–", l ? fmt(l.play, 1) : "–", l ? fmt(l.total, 0) : "–"].forEach(c => tr.insertCell().textContent = c);
+  }
+}
+
+// ---------------------------------------------------------------- drawing
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const GUTTER = 46, RIGHT = 8;
+
+function viewRange(r) {
+  const n = Math.max(r.frames.length, Math.ceil(r.userEnv.length / SUB)), span = Number($("span").value);
+  const width = span ? Math.round(span * 1000 / FRAME_MS) : Math.max(n, 75);
+  const first = span ? Math.max(0, n - width) : 0;
+  return {first, width};
+}
+
+function setup(canvas) {
+  if (!canvas.dataset.h) canvas.dataset.h = canvas.getAttribute("height");
+  const dpr = window.devicePixelRatio || 1, w = canvas.clientWidth, h = Number(canvas.dataset.h);
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); canvas.style.height = h + "px"; }
+  const g = canvas.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  g.font = "11px -apple-system, 'Hiragino Sans', sans-serif"; g.textBaseline = "middle";
+  return {g, w, h, pw: w - GUTTER - RIGHT};
+}
+
+function axis(c, top, bottom, max, ticks, unit, view) {
+  const {g, w} = c;
+  g.strokeStyle = css("--grid"); g.fillStyle = css("--text2"); g.lineWidth = 1; g.textAlign = "right";
+  for (const t of ticks) { const y = bottom - (bottom - top) * t / max; g.beginPath(); g.moveTo(GUTTER, y + .5); g.lineTo(w - RIGHT, y + .5); g.stroke(); g.fillText(t + (unit || ""), GUTTER - 6, y); }
+  if (view) timeAxis(c, bottom, view);
+}
+
+function timeAxis(c, y, view) {
+  const {g, pw} = c, seconds = view.width * FRAME_MS / 1000, step = seconds > 120 ? 30 : seconds > 50 ? 10 : 5;
+  g.fillStyle = css("--text2"); g.textAlign = "center";
+  const t0 = view.first * FRAME_MS / 1000;
+  for (let t = Math.ceil(t0 / step) * step; t <= t0 + seconds; t += step) {
+    const x = GUTTER + pw * (t - t0) / seconds;
+    g.fillRect(x, y, 1, 4); g.fillText(`${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`, x, y + 12);
+  }
+}
+
+function niceMax(v, floor) { const m = Math.max(v, floor); const p = Math.pow(10, Math.floor(Math.log10(m))); for (const k of [1, 2, 4, 5, 10]) if (k * p >= m) return k * p; return 10 * p; }
+
+function crosshair(c, view, top, bottom) {
+  if (hover === null || hover < view.first || hover >= view.first + view.width) return;
+  const x = GUTTER + c.pw * (hover - view.first + .5) / view.width;
+  c.g.fillStyle = css("--text2"); c.g.globalAlpha = .5; c.g.fillRect(Math.round(x), top, 1, bottom - top); c.g.globalAlpha = 1;
+}
+
+function drawAudio(r, view) {
+  const c = setup($("cAudio")), {g, pw} = c, thr = Number($("vad").value), lanes = [[r.userEnv, "--s1", "ユーザ"], [r.modelEnv, "--s2", "モデル"]];
+  const laneH = 58, hw = pw / (view.width * SUB), mute = css("--mute");
+  lanes.forEach(([env, color, name], li) => {
+    const mid = 8 + laneH / 2 + li * (laneH + 8);
+    g.fillStyle = css("--text2"); g.textAlign = "right"; g.fillText(name, GUTTER - 6, mid);
+    g.fillStyle = css("--grid"); g.fillRect(GUTTER, mid, pw, 1);
+    const col = css(color);
+    for (let h = view.first * SUB; h < Math.min(env.length, (view.first + view.width) * SUB); h++) {
+      const a = Math.max(0, Math.min(1, (env[h] + 65) / 60)), half = Math.max(.5, a * laneH / 2);
+      g.fillStyle = env[h] > thr ? col : mute;
+      g.fillRect(GUTTER + (h - view.first * SUB) * hw, mid - half, Math.max(1, hw - (hw > 3 ? 1 : 0)), 2 * half);
+    }
+  });
+  // model onsets
+  g.fillStyle = css("--text");
+  for (const ev of r.events) { if (ev.hop < view.first * SUB) continue; const x = GUTTER + (ev.hop - view.first * SUB) * hw; g.fillRect(x, 8 + laneH + 4, 1.5, laneH + 8); }
+  timeAxis(c, 8 + 2 * laneH + 10, view); crosshair(c, view, 4, 8 + 2 * laneH + 10);
+}
+
+function drawToken(r, view) {
+  const c = setup($("cToken")), {g, pw} = c, cw = pw / view.width, top = 34, bottom = 128;
+  const colors = {pad: css("--mute"), eop: css("--s4"), text: css("--s2")};
+  g.fillStyle = css("--text2"); g.textAlign = "right"; g.fillText("種別", GUTTER - 6, 14);
+  axis(c, top, bottom, 1, [0, .5, 1], "", view);
+  for (let i = view.first; i < Math.min(r.frames.length, view.first + view.width); i++) {
+    const f = r.frames[i]; if (!f) continue;
+    g.fillStyle = colors[f.kind]; g.fillRect(GUTTER + (i - view.first) * cw, 6, Math.max(1, cw - (cw > 4 ? 2 : 0)), 16);
+  }
+  for (const [key, color] of [[f => f.p_eop, "--s7"], [f => 1 - f.p_pad, "--s3"]]) {
+    g.strokeStyle = css(color); g.lineWidth = 2; g.lineJoin = "round"; g.beginPath(); let pen = false;
+    for (let i = view.first; i < Math.min(r.frames.length, view.first + view.width); i++) {
+      const f = r.frames[i]; if (!f) { pen = false; continue; }
+      const x = GUTTER + (i - view.first + .5) * cw, y = bottom - (bottom - top) * key(f);
+      pen ? g.lineTo(x, y) : g.moveTo(x, y); pen = true;
+    }
+    g.stroke();
+  }
+  crosshair(c, view, 4, bottom);
+}
+
+function drawStack(canvasId, r, view, keys, colorVars, get, refLine) {
+  const c = setup($(canvasId)), {g, pw, h} = c, cw = pw / view.width, top = 8, bottom = h - 22;
+  let max = refLine || 0;
+  const rows = [];
+  for (let i = Math.max(1, view.first); i < Math.min(r.frames.length, view.first + view.width); i++) {
+    const v = r.frames[i] && get(r.frames[i]); if (!v) continue;
+    const parts = keys.map(k => Math.max(0, v[k] || 0)); rows.push([i, parts]); max = Math.max(max, parts.reduce((a, b) => a + b, 0));
+  }
+  max = niceMax(max * 1.05, 20);
+  axis(c, top, bottom, max, [0, max / 2, max], "", view);
+  const cols = colorVars.map(css), gap = cw > 5 ? 2 : 0, surface = css("--surface");
+  for (const [i, parts] of rows) {
+    let y = bottom; const x = GUTTER + (i - view.first) * cw, bw = Math.max(1, cw - gap);
+    parts.forEach((p, s) => { const hh = (bottom - top) * p / max; if (hh <= 0) return; g.fillStyle = cols[s]; g.fillRect(x, y - hh, bw, hh); y -= hh; if (hh > 4 && cw > 5) { g.fillStyle = surface; g.fillRect(x, y, bw, 1); } });
+  }
+  if (refLine) { const y = bottom - (bottom - top) * refLine / max; g.strokeStyle = css("--text"); g.setLineDash([4, 3]); g.lineWidth = 1; g.beginPath(); g.moveTo(GUTTER, y + .5); g.lineTo(c.w - RIGHT, y + .5); g.stroke(); g.setLineDash([]);
+    g.fillStyle = css("--text"); g.textAlign = "right"; g.fillText("133 ms（1 フレーム）", c.w - RIGHT - 2, y - 8); }
+  g.save(); g.translate(10, (top + bottom) / 2); g.rotate(-Math.PI / 2); g.textAlign = "center"; g.fillStyle = css("--text2"); g.fillText("ms", 0, 0); g.restore();
+  crosshair(c, view, top, bottom);
+}
+
+function draw() {
+  requestAnimationFrame(draw);
+  if (!dirty) return; dirty = false;
+  const r = run || lastRun;
+  if (!r) return;
+  const view = viewRange(r);
+  drawAudio(r, view); drawToken(r, view);
+  drawStack("cCompute", r, view, STAGES, ["--s1", "--s2", "--s3", "--s4", "--s5"], f => f.ms, FRAME_MS);
+  drawStack("cLat", r, view, SEGS, ["--s1", "--s2", "--s3", "--s4", "--s5"], f => f.lat);
+  const d = r.device;
+  $("devNote").textContent = `このほかに機器の遅れが加わります：入力 ${d.inputLatency === null ? "不明" : (1000 * d.inputLatency).toFixed(0) + " ms"}，出力 ${(1000 * (d.outputLatency || 0)).toFixed(0)} ms（ブラウザの申告値）．モデルの構造上，音が入ってから 1 フレーム（133 ms）たまるまで推論は始まりません．`;
+}
+setInterval(() => { const r = run || lastRun; renderTiles(r); if (run) renderFrameTable(r); }, 500);
+
+// ---------------------------------------------------------------- hover
+function onHover(e) {
+  const r = run || lastRun; if (!r) return;
+  const rect = e.currentTarget.getBoundingClientRect(), view = viewRange(r);
+  const i = view.first + Math.floor((e.clientX - rect.left - GUTTER) / (rect.width - GUTTER - RIGHT) * view.width);
+  const f = r.frames[i];
+  if (i < 0 || !f) { hover = null; $("tip").style.display = "none"; dirty = true; return; }
+  hover = i; dirty = true;
+  const peak = env => { let m = -100; for (let h = i * SUB; h < Math.min(env.length, (i + 1) * SUB); h++) m = Math.max(m, env[h]); return m.toFixed(0) + " dB"; };
+  const row = (color, k, v) => `<tr><td>${color ? `<i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:var(${color});margin-right:5px"></i>` : ""}${k}</td><td>${v}</td></tr>`;
+  let html = `<b>フレーム ${i}</b>（${clock(i)}）<table>`;
+  html += row("--s1", "ユーザ音量", peak(r.userEnv)) + row("--s2", "モデル音量", peak(r.modelEnv));
+  html += row("", "種別", f.kind + (f.text ? `「${f.text.replace(/</g, "&lt;")}」` : "")) + row("--s7", "P(EOP)", f.p_eop.toFixed(4)) + row("--s3", "P(黙らない)", (1 - f.p_pad).toFixed(4));
+  if (f.i > 0) { html += `<tr><td colspan="2"><b>推論 ${f.total_ms.toFixed(1)} ms</b></td></tr>`; STAGES.forEach((s, n) => html += row("--s" + (n + 1), STAGE_NAMES[s], (f.ms[s] ?? 0).toFixed(2))); }
+  if (f.lat) { html += `<tr><td colspan="2"><b>遅れ ${f.lat.total.toFixed(0)} ms</b></td></tr>`; SEGS.forEach((s, n) => html += row("--s" + (n + 1), SEG_NAMES[s], f.lat[s].toFixed(1))); }
+  const tip = $("tip"); tip.innerHTML = html + "</table>"; tip.style.display = "block";
+  const tw = tip.offsetWidth, th = tip.offsetHeight;
+  tip.style.left = Math.min(window.innerWidth - tw - 8, e.clientX + 14) + "px"; tip.style.top = Math.max(8, Math.min(window.innerHeight - th - 8, e.clientY - th / 2)) + "px";
+}
+for (const id of ["cAudio", "cToken", "cCompute", "cLat"]) {
+  $(id).addEventListener("mousemove", onHover);
+  $(id).addEventListener("mouseleave", () => { hover = null; $("tip").style.display = "none"; dirty = true; });
+}
+window.addEventListener("resize", () => dirty = true);
+
+// ---------------------------------------------------------------- export
+function summary(r) {
+  const fr = r.frames.filter(f => f && f.i > 0), comp = fr.map(f => f.total_ms), lat = fr.filter(f => f.lat).map(f => f.lat.total);
+  const q = v => ({p50: pct(v, .5), p95: pct(v, .95), min: v.length ? Math.min(...v) : null, max: v.length ? Math.max(...v) : null, n: v.length});
+  const stage = {}; for (const s of STAGES) stage[s] = q(fr.map(f => f.ms[s] ?? 0));
+  const seg = {}; for (const s of SEGS) seg[s] = q(fr.filter(f => f.lat).map(f => f.lat[s]));
+  return {frames: fr.length, compute_ms: q(comp), stage_ms: stage, latency_ms: q(lat), latency_parts_ms: seg, over_budget_frames: comp.filter(v => v > FRAME_MS).length,
+    playout: {underrun_ms: 1000 * r.playout.underrun / SR, dropped_ms: 1000 * r.playout.dropped / SR, trimmed_ms: 1000 * (r.playout.trimmed || 0) / SR},
+    response_gap_heard_ms: q(r.events.filter(e => e.hadUser && e.kind === "response").map(e => e.gap + (latencyNear(r, e.frame) || 0)))};
+}
+
+function download(kind) {
+  const r = lastRun; if (!r) return;
+  let text, type;
+  if (kind === "json") {
+    text = JSON.stringify({started_at: r.startedAt, ended_at: r.endedAt, settings: r.settings, server: r.env, ready: r.ready, device: r.device, summary: summary(r),
+      events: r.events.map(e => ({...e, time_s: e.hop * HOP_MS / 1000, text: eventText(r, e), latency_ms: latencyNear(r, e.frame)})),
+      transcript: r.transcript.map(t => ({time_s: t.frame * FRAME_MS / 1000, text: t.text})), pings: r.pings, config_changes: r.configLog, frames: r.frames,
+      hop_ms: HOP_MS, user_level_db: r.userEnv.map(v => Math.round(v * 10) / 10), model_level_db: r.modelEnv.map(v => Math.round(v * 10) / 10)});
+    type = "application/json";
+  } else {
+    const head = ["frame", "time_s", "kind", "token", "text", "p_eop", "p_pad", ...STAGES.map(s => s + "_ms"), "compute_ms", "wait_ms", "backlog", ...SEGS.map(s => "lat_" + s + "_ms"), "lat_total_ms", "positions", "gpu_mb", "keep_warm"];
+    const rows = r.frames.filter(Boolean).map(f => [f.i, (f.i * FRAME_MS / 1000).toFixed(3), f.kind, f.token, JSON.stringify(f.text), f.p_eop, f.p_pad, ...STAGES.map(s => f.ms[s] ?? ""), f.total_ms, f.wait_ms, f.backlog,
+      ...SEGS.map(s => f.lat ? f.lat[s].toFixed(2) : ""), f.lat ? f.lat.total.toFixed(2) : "", f.positions, f.gpu_mb ?? "", f.warm ? 1 : 0].join(","));
+    text = "﻿" + [head.join(","), ...rows].join("\n"); type = "text/csv";
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], {type})); a.download = `haru_lab_${r.startedAt.replace(/[-:T]/g, "").slice(0, 14)}.${kind}`; a.click();
+}
+
+window.haruLab = {get run() { return run || lastRun; }, summary: () => summary(run || lastRun)};
+init().catch(fail); draw();
+</script>
+</body>
+</html>
